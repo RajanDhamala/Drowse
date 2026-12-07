@@ -1,0 +1,19 @@
+[versions]
+android-gradle-plugin = "8.13.2"
+android-compile-sdk-major = "36"
+android-compile-sdk-minor = "1"
+android-build-tools = "35.0.0"
+kotlin = "2.3.21"
+compose-bom = "2026.06.01"
+
+[libraries]
+androidx-activity-compose = { module = "androidx.activity:activity-compose", version = "1.12.4" }
+androidx-compose-foundation = { module = "androidx.compose.foundation:foundation" }
+androidx-compose-material3 = { module = "androidx.compose.material3:material3" }
+junit = { module = "junit:junit", version = "4.13.2" }
+androidx-compose-bom = { module = "androidx.compose:compose-bom", version.ref = "compose-bom" }
+
+[plugins]
+android-application = { id = "com.android.application", version.ref = "android-gradle-plugin" }
+kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
+kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }

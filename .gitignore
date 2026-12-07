@@ -1,0 +1,34 @@
+# Local configuration and signing keys
+.env
+.env.*
+!.env.example
+local.properties
+keystore.properties
+signing.properties
+*.jks
+*.keystore
+*.p12
+*.pkcs12
+
+# Machine-local tools and device captures
+/.agents/
+/.aws/
+/.codex/
+/enable_codex_network.py
+/captures/
+/recordings/
+/screenshots/
+
+# Android and Gradle output
+.android/
+.gradle/
+.kotlin/
+build/
+*.apk
+*.aab
+
+# Editor and Python artifacts
+.idea/
+*.iml
+__pycache__/
+*.py[cod]

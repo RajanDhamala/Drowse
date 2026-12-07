@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">Drowse</string>
+    <string name="admin_explanation">Drowse uses device administrator access to lock the screen when a sleep timer ends.</string>
+</resources>
