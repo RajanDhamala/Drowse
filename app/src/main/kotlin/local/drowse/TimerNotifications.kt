@@ -16,18 +16,22 @@ internal class TimerNotifications(private val context: Context) {
             NotificationChannel(COUNTDOWN_CHANNEL, "Sleep timer", NotificationManager.IMPORTANCE_LOW),
         )
         manager.createNotificationChannel(
-            NotificationChannel(WARNING_CHANNEL, "Pre-lock warning", NotificationManager.IMPORTANCE_DEFAULT).apply {
+            NotificationChannel(WARNING_CHANNEL, "Timer warning", NotificationManager.IMPORTANCE_DEFAULT).apply {
                 setSound(null, null)
             },
         )
     }
 
-    fun countdown(state: TimerSnapshot): Notification {
+    fun countdown(state: TimerSnapshot, endAction: TimerEndAction): Notification {
         val builder = base(COUNTDOWN_CHANNEL)
             .setContentTitle(if (state.isPaused) "Sleep timer paused" else "Sleep timer running")
             .setContentText(
                 if (state.isPaused) "${clockText(state.remainingMillis)} remaining"
-                else "Your phone will lock when the timer ends.",
+                else when (endAction) {
+                    TimerEndAction.ScreenOff -> "The screen will turn off when the timer ends."
+                    TimerEndAction.ForceLock -> "You’ll need your PIN, pattern, or password after the timer ends."
+                    TimerEndAction.FinishOnly -> "The screen will stay as it is."
+                },
             )
             .setOngoing(true)
             .setOnlyAlertOnce(true)
@@ -50,15 +54,15 @@ internal class TimerNotifications(private val context: Context) {
         return builder.build()
     }
 
-    fun update(state: TimerSnapshot) = manager.notify(COUNTDOWN_ID, countdown(state))
+    fun update(state: TimerSnapshot, endAction: TimerEndAction) = manager.notify(COUNTDOWN_ID, countdown(state, endAction))
 
     fun warn(remainingMillis: Long) {
         if (!context.canShowNotifications()) return
         manager.notify(
             WARNING_ID,
             base(WARNING_CHANNEL)
-                .setContentTitle("Screen lock soon")
-                .setContentText("Drowse will lock your phone in ${clockText(remainingMillis)}.")
+                .setContentTitle("Sleep timer ending soon")
+                .setContentText("${clockText(remainingMillis)} remaining")
                 .setAutoCancel(true)
                 .setShowWhen(false)
                 .setTimeoutAfter(remainingMillis)

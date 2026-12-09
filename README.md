@@ -2,7 +2,7 @@
 
 **Drift off. We’ll turn it off.**
 
-Drowse is an offline Android sleep timer. Start a countdown and continue using your phone. Drowse locks the screen when the timer ends. You can pause, resume, extend, or cancel the countdown from the app or its ongoing notification, and enable a draggable floating timer for use over other apps.
+Drowse is an offline Android sleep timer. Start a countdown and continue using your phone. You can pause, resume, extend, or cancel the countdown from the app or its ongoing notification, and enable a draggable floating timer for use over other apps.
 
 ## Build and run
 
@@ -22,7 +22,13 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 adb shell am start -n local.drowse/.MainActivity
 ```
 
-Drowse asks for device administrator access the first time you start a timer. Overlay and notification access are optional and can be managed in Settings. Closing the main screen normally leaves the timer running. A force-stop or process termination can end the timer, and Android can defer execution while the phone is asleep. Some apps block overlays. Locking the screen may leave background audio playing.
+Choose **Settings → When timer ends** to set the end action.
+
+- **Turn screen off** uses Android’s normal unlock rules. It is the default on Android 9 and later and requires enabling **Drowse screen off** in Android’s Accessibility settings.
+- **Force lock** uses device administrator access and requires your PIN, pattern, or password afterward.
+- **Finish timer only** leaves the screen as it is and requires no screen permissions. It is the default on Android 8.
+
+Overlay and notification access are optional and can be managed in Settings. Closing the main screen normally leaves the timer running. A force-stop or process termination can end the timer, and Android can defer execution while the phone is asleep. Some apps block overlays. Locking the screen may leave background audio playing.
 
 ## Development commands
 

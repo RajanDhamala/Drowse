@@ -1,7 +1,7 @@
 <resources>
     <style name="Theme.Drowse.Base" parent="android:style/Theme.Material.NoActionBar">
-        <item name="android:windowBackground">#101416</item>
-        <item name="android:colorAccent">#BFE7A5</item>
+        <item name="android:windowBackground">#101010</item>
+        <item name="android:colorAccent">#BAC9FF</item>
         <item name="android:windowLightStatusBar">false</item>
     </style>
     <style name="Theme.Drowse" parent="Theme.Drowse.Base" />

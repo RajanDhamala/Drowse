@@ -3,7 +3,8 @@ package local.drowse
 import java.util.Locale
 
 internal const val MINUTE = 60_000L
-internal const val MAX_DURATION = 24 * 60 * MINUTE
+internal const val MAX_DURATION_MINUTES = 24 * 60
+internal const val MAX_DURATION = MAX_DURATION_MINUTES * MINUTE
 
 internal data class Countdown(
     val totalMillis: Long,
@@ -14,6 +15,8 @@ internal data class Countdown(
 
     fun remainingAt(now: Long): Long =
         deadlineMillis?.let { (it - now).coerceAtLeast(0) } ?: pausedMillis
+
+    fun snapshotAt(now: Long) = TimerSnapshot(remainingAt(now), totalMillis, isPaused, deadlineMillis)
 
     fun pause(now: Long): Countdown =
         if (isPaused) this else copy(deadlineMillis = null, pausedMillis = remainingAt(now))
@@ -41,6 +44,7 @@ internal data class TimerSnapshot(
     val remainingMillis: Long,
     val totalMillis: Long,
     val isPaused: Boolean,
+    val deadlineMillis: Long? = null,
 )
 
 internal fun clockText(millis: Long): String {
