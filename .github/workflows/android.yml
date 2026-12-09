@@ -1,12 +1,16 @@
 name: Android build
 
-on: [push, pull_request, workflow_dispatch]
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, closed]
 
 permissions:
   contents: read
 
 jobs:
   smoke:
+    if: github.event.action != 'closed' || github.event.pull_request.merged == true
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
