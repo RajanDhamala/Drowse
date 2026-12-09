@@ -16,17 +16,23 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.toArgb
 
-internal data class TimerPermissions(val lock: Boolean, val overlay: Boolean, val notifications: Boolean)
+internal data class TimerPermissions(
+    val forceLock: Boolean = false,
+    val overlay: Boolean = false,
+    val notifications: Boolean = false,
+    val screenOff: Boolean = false,
+)
 
 class MainActivity : ComponentActivity() {
     private lateinit var store: SettingsStore
     private var settings by mutableStateOf(DrowseSettings())
-    private var permissions by mutableStateOf(TimerPermissions(false, false, false))
+    private var permissions by mutableStateOf(TimerPermissions())
     private var pendingStart: Int? = null
     private var enableOverlayOnReturn = false
 
@@ -40,7 +46,7 @@ class MainActivity : ComponentActivity() {
         val minutes = pendingStart
         pendingStart = null
         refreshPermissions()
-        if (minutes != null && permissions.lock) {
+        if (minutes != null && permissions.forceLock && settings.endAction == TimerEndAction.ForceLock) {
             window.decorView.post { startTimer(minutes) }
         }
     }
@@ -64,21 +70,26 @@ class MainActivity : ComponentActivity() {
         pendingStart = savedInstanceState?.getInt("pendingStart", 0)?.takeIf { it > 0 }
         enableOverlayOnReturn = savedInstanceState?.getBoolean("enableOverlay") ?: false
         setContent {
+            val screenLockService by ScreenLockService.connection.collectAsState()
             DrowseApp(
                 timer = TimerService.state,
                 settings = settings,
-                permissions = permissions,
+                permissions = permissions.copy(screenOff = screenLockService != null),
                 onStart = ::startTimer,
+                onDuration = store::setDuration,
                 onToggle = { send(TimerCommand.TOGGLE) },
                 onCancel = { send(TimerCommand.CANCEL) },
                 onExtend = { send(TimerCommand.EXTEND, it) },
                 onOverlayChange = ::setOverlay,
+                onOverlayControlsChange = store::setOverlayControls,
                 onWarningChange = store::setWarning,
                 onWarningTime = store::setWarningSeconds,
+                onEndAction = store::setEndAction,
                 onOverlaySize = store::setLargerOverlay,
                 onOpacity = store::setOverlayOpacity,
                 onTheme = store::setTheme,
-                onLockPermission = { requestLock() },
+                onForceLockPermission = { requestForceLock() },
+                onScreenOffPermission = ::openAccessibilitySettings,
                 onOverlayPermission = { requestOverlay() },
                 onNotificationPermission = ::requestNotifications,
             )
@@ -87,7 +98,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        TimerService.activityVisible.value = true
+        TimerService.onActivityStarted()
     }
 
     override fun onResume() {
@@ -96,7 +107,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
-        TimerService.activityVisible.value = false
+        TimerService.onActivityStopped()
         super.onStop()
     }
 
@@ -112,7 +123,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun refreshPermissions() {
-        permissions = TimerPermissions(canLockScreen(), canDrawTimer(), canShowNotifications())
+        permissions = TimerPermissions(canForceLock(), canDrawTimer(), canShowNotifications())
     }
 
     private fun updateSystemBars(theme: DrowseTheme) {
@@ -124,11 +135,14 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun startTimer(minutes: Int) {
-        if (!canLockScreen()) {
-            requestLock(minutes)
-            return
+        val action = settings.endAction
+        if (canUseEndAction(action)) {
+            send(TimerCommand.START, minutes)
+        } else if (action == TimerEndAction.ForceLock) {
+            requestForceLock(minutes)
+        } else {
+            openAccessibilitySettings()
         }
-        send(TimerCommand.START, minutes)
     }
 
     private fun send(command: TimerCommand, minutes: Int = 0) {
@@ -142,8 +156,8 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun requestLock(minutes: Int? = null) {
-        if (canLockScreen()) {
+    private fun requestForceLock(minutes: Int? = null) {
+        if (canForceLock()) {
             openSettings(Intent(Settings.ACTION_SECURITY_SETTINGS))
             return
         }
@@ -157,6 +171,10 @@ class MainActivity : ComponentActivity() {
             pendingStart = null
             toast("Screen locking is unavailable on this device.")
         }
+    }
+
+    private fun openAccessibilitySettings() {
+        openSettings(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
     }
 
     private fun setOverlay(enabled: Boolean) {

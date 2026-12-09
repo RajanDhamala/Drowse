@@ -44,8 +44,9 @@ class TimerService : Service() {
     private val onPreferenceChanged = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
         val next = store.read()
         if (!next.warningEnabled) notifications.clearWarning()
+        val endActionChanged = settings.endAction != next.endAction
         settings = next
-        refresh()
+        refresh(updateNotification = endActionChanged)
     }
 
     override fun onCreate() {
@@ -61,7 +62,7 @@ class TimerService : Service() {
             onHide = { store.setOverlay(false) },
         )
         store.preferences.registerOnSharedPreferenceChangeListener(onPreferenceChanged)
-        scope.launch { activityVisible.collect { refresh() } }
+        scope.launch { startedActivities.collect { refresh() } }
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -79,15 +80,15 @@ class TimerService : Service() {
 
     private fun start(minutes: Int) {
         if (countdown != null) return
-        val millis = minutes.coerceIn(1, 1_440) * MINUTE
-        val notification = notifications.countdown(TimerSnapshot(millis, millis, false))
+        val millis = minutes.coerceIn(1, MAX_DURATION_MINUTES) * MINUTE
+        val notification = notifications.countdown(TimerSnapshot(millis, millis, false), settings.endAction)
         if (Build.VERSION.SDK_INT >= 34) {
             startForeground(TimerNotifications.COUNTDOWN_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         } else {
             startForeground(TimerNotifications.COUNTDOWN_ID, notification)
         }
-        if (minutes !in 1..1_440 || !canLockScreen()) {
-            toast("Allow screen locking before starting a timer.")
+        if (minutes !in 1..MAX_DURATION_MINUTES || !canUseEndAction(settings.endAction)) {
+            toast("Open Drowse to set up the timer’s end action.")
             finishTimer()
             return
         }
@@ -111,7 +112,7 @@ class TimerService : Service() {
 
         val updated = when (command) {
             TimerCommand.TOGGLE -> if (current.isPaused) current.resume(now) else current.pause(now)
-            TimerCommand.EXTEND -> current.extend(now, minutes.coerceIn(0, 1_440) * MINUTE)
+            TimerCommand.EXTEND -> current.extend(now, minutes.coerceIn(0, MAX_DURATION_MINUTES) * MINUTE)
             else -> current
         }
         countdown = updated
@@ -124,16 +125,17 @@ class TimerService : Service() {
     private fun refresh(updateNotification: Boolean = false) {
         handler.removeCallbacks(tick)
         val current = countdown ?: return
-        val remaining = current.remainingAt(SystemClock.elapsedRealtime())
+        val snapshot = current.snapshotAt(SystemClock.elapsedRealtime())
+        val remaining = snapshot.remainingMillis
         if (remaining == 0L) {
             expire()
             return
         }
 
-        val snapshot = TimerSnapshot(remaining, current.totalMillis, current.isPaused)
         mutableState.value = snapshot
-        if (updateNotification) notifications.update(snapshot)
-        if (!activityVisible.value && settings.overlayEnabled && canDrawTimer()) {
+        if (updateNotification) notifications.update(snapshot, settings.endAction)
+        val activityVisible = startedActivities.value > 0
+        if (!activityVisible && settings.overlayEnabled && canDrawTimer()) {
             overlay.show(snapshot, settings)
         } else {
             overlay.hide()
@@ -150,7 +152,7 @@ class TimerService : Service() {
         if (settings.warningEnabled && !warningSent) {
             delay = minOf(delay, remaining - warningMillis)
         }
-        if (activityVisible.value || overlay.isShowing) {
+        if (activityVisible || overlay.isShowing) {
             val untilNextSecond = (remaining - 1) % 1_000 + 1
             delay = minOf(delay, untilNextSecond)
         }
@@ -159,10 +161,16 @@ class TimerService : Service() {
 
     private fun expire() {
         finishTimer()
-        try {
-            getSystemService(DevicePolicyManager::class.java).lockNow()
-        } catch (_: SecurityException) {
-            toast("Timer ended. Screen locking permission is off.")
+        when (settings.endAction) {
+            TimerEndAction.ScreenOff -> if (!ScreenLockService.turnScreenOff()) {
+                toast("Timer ended. Drowse couldn’t turn off the screen.")
+            }
+            TimerEndAction.ForceLock -> try {
+                getSystemService(DevicePolicyManager::class.java).lockNow()
+            } catch (_: SecurityException) {
+                toast("Timer ended. Force lock access is off.")
+            }
+            TimerEndAction.FinishOnly -> Unit
         }
     }
 
@@ -203,6 +211,14 @@ class TimerService : Service() {
     companion object {
         private val mutableState = MutableStateFlow<TimerSnapshot?>(null)
         internal val state = mutableState.asStateFlow()
-        internal val activityVisible = MutableStateFlow(false)
+        private val startedActivities = MutableStateFlow(0)
+
+        internal fun onActivityStarted() {
+            startedActivities.value += 1
+        }
+
+        internal fun onActivityStopped() {
+            startedActivities.value -= 1
+        }
     }
 }

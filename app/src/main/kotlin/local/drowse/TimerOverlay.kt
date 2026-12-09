@@ -2,10 +2,13 @@ package local.drowse
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.res.ColorStateList
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.hardware.display.DisplayManager
+import android.hardware.input.InputManager
 import android.os.Build
 import android.util.TypedValue
 import android.view.Display
@@ -14,7 +17,10 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowManager
+import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction
 import android.widget.Button
+import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -58,10 +64,10 @@ internal class TimerOverlay(
 
     private var root: LinearLayout? = null
     private var clock: TextView? = null
-    private var toggle: Button? = null
+    private var toggle: ImageButton? = null
     private var settings: DrowseSettings? = null
+    private var snapshot: TimerSnapshot? = null
     private var expanded = false
-    private var paused = false
     private val colors get() = (settings?.theme ?: DrowseTheme.Dark).colors
 
     val isShowing: Boolean get() = root != null
@@ -69,31 +75,56 @@ internal class TimerOverlay(
     fun show(state: TimerSnapshot, nextSettings: DrowseSettings) {
         val rebuild = settings?.largerOverlay != nextSettings.largerOverlay ||
             settings?.overlayOpacity != nextSettings.overlayOpacity ||
-            settings?.theme != nextSettings.theme
+            settings?.theme != nextSettings.theme ||
+            settings?.overlayControlsEnabled != nextSettings.overlayControlsEnabled
         settings = nextSettings
+        snapshot = state
+        if (!nextSettings.overlayControlsEnabled) expanded = false
+        if (rebuild) updateWindowStyle(nextSettings)
         if (root == null) {
-            if (!attach()) return
+            attach()
         } else if (rebuild) {
             render()
+        } else {
+            updateReadout(state)
         }
-        updateReadout(state)
     }
 
-    private fun attach(): Boolean {
+    private fun updateWindowStyle(style: DrowseSettings) {
+        var flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+        var opacity = (style.overlayOpacity / 100f).coerceIn(0.70f, 1f)
+        if (!style.overlayControlsEnabled) {
+            flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                // Android blocks taps below an overlay that exceeds this window opacity limit.
+                val input = context.getSystemService(InputManager::class.java)
+                opacity = opacity.coerceAtMost(input.maximumObscuringOpacityForTouch)
+            }
+        }
+        if (position.flags == flags && position.alpha == opacity) return
+        position.flags = flags
+        position.alpha = opacity
+        root?.let { windows.updateViewLayout(it, position) }
+    }
+
+    private fun attach() {
         val layout = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             layoutDirection = View.LAYOUT_DIRECTION_LTR
+            gravity = Gravity.CENTER_HORIZONTAL
+            addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+                if (root === this) moveTo(position.x, position.y)
+            }
         }
-        return try {
+        try {
             windows.addView(layout, position)
-            root = layout
-            render()
-            true
         } catch (_: WindowManager.BadTokenException) {
-            false
+            return
         } catch (_: SecurityException) {
-            false
+            return
         }
+        root = layout
+        render()
     }
 
     fun hide() {
@@ -101,6 +132,7 @@ internal class TimerOverlay(
         root = null
         clock = null
         toggle = null
+        snapshot = null
         expanded = false
         try {
             windows.removeViewImmediate(layout)
@@ -110,71 +142,89 @@ internal class TimerOverlay(
     }
 
     private fun updateReadout(state: TimerSnapshot) {
-        paused = state.isPaused
-        clock?.text = clockText(state.remainingMillis)
-        clock?.stateDescriptionCompat(if (paused) "Paused" else "Running")
-        toggle?.text = if (paused) "Resume" else "Pause"
+        val paused = state.isPaused
+        clock?.apply {
+            val remaining = clockText(state.remainingMillis)
+            if (text != remaining) text = remaining
+            val textColor = (if (paused) colors.onSurfaceVariant else colors.onSurface).toArgb()
+            if (currentTextColor != textColor) setTextColor(textColor)
+            if (Build.VERSION.SDK_INT >= 30) {
+                val status = if (paused) "Paused" else "Running"
+                if (stateDescription != status) stateDescription = status
+            }
+        }
+        toggle?.apply {
+            val label = if (paused) "Resume" else "Pause"
+            if (contentDescription != label) {
+                setImageResource(if (paused) R.drawable.ic_play else R.drawable.ic_pause)
+                contentDescription = label
+                tooltipText = label
+            }
+        }
     }
 
     private fun render() {
         val layout = root ?: return
         val style = settings ?: return
+        val state = snapshot ?: return
         layout.removeAllViews()
         val radius = if (expanded) 24 else 28
-        val opacity = (style.overlayOpacity / 100f).coerceIn(0f, 1f)
-        val surface = colors.surface.copy(alpha = opacity).toArgb()
-        layout.background = rounded(surface, radius, colors.outline.toArgb())
-        val padding = dp(if (expanded) 12 else 6)
-        layout.setPadding(padding, dp(5), padding, dp(5))
+        layout.background = rounded(colors.surface.toArgb(), radius, colors.outlineVariant.toArgb())
+        val padding = dp(if (expanded) 8 else 0)
+        layout.setPadding(padding, padding, padding, padding)
 
-        val body = row()
-        val header = row()
-        header.addView(ImageView(context).apply {
-            setImageResource(R.drawable.ic_drowse)
-            setColorFilter(colors.primary.toArgb())
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        }, LinearLayout.LayoutParams(dp(28), dp(28)))
-
-        val readout = text(if (expanded || style.largerOverlay) 22f else 15f)
-        if (expanded) {
-            header.addView(text(15f).apply { setText(R.string.app_name) })
-        } else {
-            header.addView(readout)
-        }
-        val description = if (expanded) "Collapse timer" else "Expand timer"
-        header.contentDescription = description
-        header.setOnClickListener {
-            expanded = !expanded
-            val previousText = clock?.text
-            render()
-            clock?.text = previousText
-        }
-        attachDragging(header)
-        body.addView(header)
+        val size = if (expanded || style.largerOverlay) 22f else 16f
+        clock = createReadout(size, style.overlayControlsEnabled).also(layout::addView)
+        toggle = null
 
         if (expanded) {
-            body.addView(button("Hide", "Hide floating timer", onHide))
-            layout.addView(body)
-            layout.addView(readout.apply {
-                gravity = Gravity.CENTER
-                setPadding(0, dp(5), 0, dp(5))
-            })
             val controls = row()
-            toggle = button(if (paused) "Resume" else "Pause", action = onToggle).also(controls::addView)
-            controls.addView(button("Cancel", action = onCancel))
+            toggle = iconButton(
+                if (state.isPaused) R.drawable.ic_play else R.drawable.ic_pause,
+                if (state.isPaused) "Resume" else "Pause",
+                onToggle,
+            ).also(controls::addView)
+            controls.addView(iconButton(R.drawable.ic_stop, "End timer", onCancel))
+            controls.addView(iconButton(R.drawable.ic_visibility_off, "Hide overlay", onHide))
+            controls.addView(iconButton(R.drawable.ic_expand_less, "Collapse controls", ::toggleControls))
             layout.addView(controls)
+
             val extensions = row()
             for (minutes in listOf(5, 10, 15)) {
-                extensions.addView(button("+${minutes}m", "Add $minutes minutes") { onExtend(minutes) })
+                extensions.addView(addTimeButton(minutes))
             }
             layout.addView(extensions)
-        } else {
-            toggle = button(if (paused) "Resume" else "Pause", action = onToggle).also(body::addView)
-            body.addView(button("×", "Hide floating timer", onHide))
-            layout.addView(body)
         }
-        clock = readout
-        layout.post { if (root === layout) moveTo(position.x, position.y) }
+        updateReadout(state)
+    }
+
+    private fun toggleControls() {
+        if (settings?.overlayControlsEnabled != true) return
+        expanded = !expanded
+        render()
+    }
+
+    private fun createReadout(size: Float, controlsEnabled: Boolean) = TextView(context).apply {
+        gravity = Gravity.CENTER
+        minWidth = dp(48)
+        minHeight = dp(48)
+        setPadding(dp(14), 0, dp(14), 0)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, size)
+        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        fontFeatureSettings = "'tnum'"
+        setSingleLine()
+        if (controlsEnabled) {
+            setOnClickListener { toggleControls() }
+            val actionLabel = if (expanded) "Collapse timer controls" else "Show timer controls"
+            accessibilityDelegate = object : View.AccessibilityDelegate() {
+                override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
+                    super.onInitializeAccessibilityNodeInfo(host, info)
+                    info.className = Button::class.java.name
+                    info.addAction(AccessibilityAction(AccessibilityAction.ACTION_CLICK.id, actionLabel))
+                }
+            }
+            attachDragging(this)
+        }
     }
 
     private fun attachDragging(header: View) {
@@ -230,39 +280,51 @@ internal class TimerOverlay(
         orientation = LinearLayout.HORIZONTAL
     }
 
-    private fun text(size: Float) = TextView(context).apply {
-        setTextColor(colors.onSurface.toArgb())
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, size)
-        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-        setPadding(dp(5), 0, dp(5), 0)
-        setSingleLine()
+    private fun iconButton(icon: Int, description: String, action: () -> Unit) = ImageButton(context).apply {
+        setImageResource(icon)
+        imageTintList = ColorStateList.valueOf(colors.onSecondaryContainer.toArgb())
+        scaleType = ImageView.ScaleType.FIT_CENTER
+        setPadding(dp(13), dp(13), dp(13), dp(13))
+        styleControl(dp(48), dp(48), description, action)
     }
 
-    private fun button(title: String, description: String? = null, action: () -> Unit) =
-        Button(context).apply {
-            text = title
-            contentDescription = description
-            isAllCaps = false
-            setTextColor(colors.onSecondaryContainer.toArgb())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            minHeight = dp(44)
-            minimumHeight = dp(44)
-            minWidth = dp(44)
-            minimumWidth = dp(44)
-            setPadding(dp(8), 0, dp(8), 0)
-            background = rounded(colors.secondaryContainer.toArgb(), 18)
-            layoutParams = LinearLayout.LayoutParams(-2, -2).apply { setMargins(dp(3), dp(2), 0, dp(2)) }
-            setOnClickListener { action() }
+    private fun addTimeButton(minutes: Int) = Button(context).apply {
+        val tint = colors.onSecondaryContainer.toArgb()
+        text = minutes.toString()
+        setTextColor(tint)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+        minWidth = dp(56)
+        minimumWidth = dp(56)
+        minHeight = dp(48)
+        minimumHeight = dp(48)
+        setPadding(dp(9), 0, dp(9), 0)
+        val plus = context.getDrawable(R.drawable.ic_add)?.mutate()?.apply {
+            setTint(tint)
+            setBounds(0, 0, dp(16), dp(16))
         }
+        compoundDrawablePadding = dp(2)
+        setCompoundDrawablesRelative(plus, null, null, null)
+        styleControl(-2, -2, "Add $minutes minutes") { onExtend(minutes) }
+    }
+
+    private fun View.styleControl(width: Int, height: Int, description: String, action: () -> Unit) {
+        contentDescription = description
+        tooltipText = description
+        stateListAnimator = null
+        backgroundTintList = null
+        background = RippleDrawable(
+            ColorStateList.valueOf(colors.onSecondaryContainer.copy(alpha = 0.14f).toArgb()),
+            rounded(colors.secondaryContainer.toArgb(), 16),
+            null,
+        )
+        layoutParams = LinearLayout.LayoutParams(width, height).apply { setMargins(dp(2), dp(2), dp(2), dp(2)) }
+        setOnClickListener { action() }
+    }
 
     private fun rounded(color: Int, radius: Int, border: Int? = null) = GradientDrawable().apply {
         setColor(color)
         cornerRadius = dp(radius).toFloat()
         if (border != null) setStroke(dp(1), border)
-    }
-
-    private fun TextView.stateDescriptionCompat(description: String) {
-        if (Build.VERSION.SDK_INT >= 30) stateDescription = description
     }
 
     private fun dp(value: Int) = (value * context.resources.displayMetrics.density).roundToInt()
